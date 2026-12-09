@@ -1,0 +1,34 @@
+# Votum
+
+> Semnătură electronică simplă (SES) pentru România și UE. API-first, agent-ready.
+
+## Product
+Votum lets a sender upload a PDF, place signature fields, invite signers via magic links, and receive a sealed PDF with a hash-chained audit trail.
+
+## Legal
+- eIDAS (EU) 910/2014 — simple electronic signature
+- Romanian Law 214/2024 — effects of SES / AES / QES
+- This product implements SES with consent, identity claims, timestamps, IP/UA capture, SHA-256 integrity, and audit chaining.
+
+## Docs
+- Hub: /docs
+- Signing + verification guide: /docs/ghid-semnare
+- API docs: /docs/api
+- Markdown: docs/GHID-SEMNARE.md, docs/ARHITECTURA.md, docs/API.md
+
+## For agents
+- OpenAPI: /api/v1/openapi.json
+- Agent card: /.well-known/agent.json
+- Auth: Authorization: Bearer votum_live_…
+- Demo key: votum_live_demo_key_for_agents_000000000001
+- Demo user: demo@votum.app / demo1234
+
+## Core endpoints
+- POST /api/v1/envelopes — create + send
+- GET /api/v1/envelopes — list
+- GET /api/v1/envelopes/{id} — status
+- GET /api/v1/envelopes/{id}/audit — evidence
+- GET /api/v1/envelopes/{id}/download — sealed PDF
+
+## Signer UX
+Signers open /sign/{token} — no account required.
