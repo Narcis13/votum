@@ -1,167 +1,791 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   DeAcord — limbaj vizual derivat din stratus-design:
+   canvas aproape negru, un singur accent albastru, Inter, suprafețe plate cu
+   hairline de 1px, fără gradiente, fără umbre (excepție: modale), aproape
+   fără iconițe. Hârtia (documentul) este singura suprafață albă.
+   ========================================================================== */
+
 :root {
-  --ink: #0b1220;
-  --ink-soft: #243044;
-  --paper: #f2f4f7;
-  --paper-raised: #ffffff;
-  --mist: #dfe5ee;
-  --line: #cfd7e3;
-  --accent: #1f5eff;
-  --accent-deep: #1346c9;
-  --seal: #e23b2f;
-  --ok: #0b7a57;
-  --muted: #5b677a;
-  --glow: rgba(31, 94, 255, 0.18);
-  --background: var(--paper);
-  --foreground: var(--ink);
+  color-scheme: dark;
+
+  /* Suprafețe */
+  --bg: #0e1014;
+  --bg-elev: #161a21;
+  --bg-hover: #1d222b;
+  --border: #262c36;
+  --border-strong: #353d4a;
+
+  /* Text */
+  --text: #e8ebf0;
+  --muted: #8b95a7;
+  --faint: #5d6675;
+
+  /* Accent unic */
+  --accent: #4f8cff;
+  --accent-hover: #6ba0ff;
+  --on-accent: #06101f;
+
+  /* Semantic */
+  --danger: #e0556d;
+  --warn: #ffb454;
+  --ok: #5ad19a;
+  --pillar: #9b86ff;
+
+  /* Umpleri tentate */
+  --accent-fill: rgba(79, 140, 255, 0.18);
+  --accent-fill-soft: rgba(79, 140, 255, 0.09);
+  --danger-fill: rgba(224, 85, 109, 0.12);
+  --warn-fill: rgba(255, 180, 84, 0.1);
+  --ok-fill: rgba(90, 209, 154, 0.12);
+  --pillar-fill: rgba(124, 92, 255, 0.15);
+  --scrim: rgba(0, 0, 0, 0.55);
+
+  /* Hârtie (previzualizare document) */
+  --paper: #ffffff;
+  --paper-ink: #10141b;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-badge: 10px;
+  --shadow-modal: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --t-fast: 120ms ease;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-ink: var(--ink);
-  --color-ink-soft: var(--ink-soft);
-  --color-paper: var(--paper);
-  --color-paper-raised: var(--paper-raised);
-  --color-mist: var(--mist);
-  --color-line: var(--line);
-  --color-accent: var(--accent);
-  --color-accent-deep: var(--accent-deep);
-  --color-seal: var(--seal);
-  --color-ok: var(--ok);
+  --color-bg: var(--bg);
+  --color-elev: var(--bg-elev);
+  --color-hover: var(--bg-hover);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-text: var(--text);
   --color-muted: var(--muted);
-  --font-sans: var(--font-outfit);
-  --font-display: var(--font-newsreader);
-  --font-mono: var(--font-geist-mono);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+  --color-pillar: var(--pillar);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-fill-soft: var(--accent-fill-soft);
+  --color-danger-fill: var(--danger-fill);
+  --color-warn-fill: var(--warn-fill);
+  --color-ok-fill: var(--ok-fill);
+  --color-pillar-fill: var(--pillar-fill);
+  --color-paper: var(--paper);
+  --color-paper-ink: var(--paper-ink);
+
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Scara aplicației (densă) */
+  --text-3xs: 9px;
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+  --text-kpi: 26px;
+  /* Scara de marketing (aceeași familie, mai mare) */
+  --text-3xl: 30px;
+  --text-4xl: 40px;
+  --text-5xl: 52px;
+  --text-6xl: 64px;
 }
 
-* {
-  box-sizing: border-box;
-}
-
-html {
-  scroll-behavior: smooth;
-}
-
-body {
-  background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(31, 94, 255, 0.08), transparent 55%),
-    radial-gradient(900px 500px at 90% 0%, rgba(226, 59, 47, 0.05), transparent 50%),
-    linear-gradient(180deg, #eef1f5 0%, var(--paper) 40%, #ebeff4 100%);
-  color: var(--ink);
-  font-family: var(--font-outfit), system-ui, sans-serif;
-  min-height: 100vh;
-}
-
-::selection {
-  background: rgba(31, 94, 255, 0.2);
-}
-
-.font-display {
-  font-family: var(--font-newsreader), Georgia, serif;
-}
-
-.paper-grid {
-  background-image:
-    linear-gradient(rgba(11, 18, 32, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(11, 18, 32, 0.03) 1px, transparent 1px);
-  background-size: 48px 48px;
-}
-
-.ink-sheen {
-  background: linear-gradient(120deg, #0b1220 0%, #1a2740 45%, #0f1a2e 100%);
-}
-
-.btn-primary {
-  background: var(--accent);
-  color: white;
-  border-radius: 999px;
-  font-weight: 600;
-  transition: transform 160ms ease, background 160ms ease, box-shadow 160ms ease;
-  box-shadow: 0 10px 30px var(--glow);
-}
-
-.btn-primary:hover {
-  background: var(--accent-deep);
-  transform: translateY(-1px);
-}
-
-.btn-ghost {
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.7);
-  border-radius: 999px;
-  font-weight: 560;
-  transition: background 160ms ease, border-color 160ms ease;
-}
-
-.btn-ghost:hover {
-  background: white;
-  border-color: #b7c2d3;
-}
-
-.surface {
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(207, 215, 227, 0.9);
-  backdrop-filter: blur(10px);
-}
-
-.stamp {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  border: 1.5px solid color-mix(in srgb, var(--seal) 70%, white);
-  color: var(--seal);
-  border-radius: 4px;
-  padding: 0.2rem 0.55rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  transform: rotate(-6deg);
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
+/* Reseturi de element — în @layer base ca utilitarele Tailwind să câștige. */
+@layer base {
+  * {
+    box-sizing: border-box;
   }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    background: var(--accent-fill);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font: inherit;
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Bară de derulare discretă */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+}
+
+/* Clase de componente — în @layer components (utilitarele Tailwind le pot suprascrie). */
+@layer components {
+  /* ---------- Tipografie utilitară ---------- */
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .mono {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  }
+  .link {
+    color: var(--accent);
+  }
+  .link:hover {
+    color: var(--accent-hover);
+  }
+  code,
+  .code {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size: 0.92em;
+    background: var(--bg-hover);
+    border-radius: var(--radius-xs);
+    padding: 1px 5px;
+  }
+  pre code {
+    background: none;
+    padding: 0;
+  }
+
+  /* ---------- Butoane ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.45;
+    white-space: nowrap;
+    color: var(--text);
+    background: var(--bg-hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+    user-select: none;
+  }
+  .btn:hover {
+    border-color: var(--border-strong);
+    background: #232934;
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn-primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+  .btn-primary:active {
+    transform: translateY(0.5px);
+  }
+  .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+  }
+  .btn-ghost:hover {
+    background: var(--bg-hover);
+    border-color: transparent;
+    color: var(--text);
+  }
+  .btn-danger {
+    background: transparent;
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  .btn-danger:hover {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+  }
+  .btn-sm {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  .btn-lg {
+    padding: 10px 18px;
+    font-size: 14px;
+  }
+  .btn-xl {
+    padding: 13px 22px;
+    font-size: 15px;
+    border-radius: var(--radius-lg);
+  }
+  .btn-block {
+    width: 100%;
+  }
+  .btn[aria-busy="true"] {
+    opacity: 0.85;
+    cursor: progress;
+  }
+
+  /* ---------- Formulare ---------- */
+  .input,
+  .textarea,
+  .select {
+    width: 100%;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    transition: border-color var(--t-fast);
+  }
+  .input::placeholder,
+  .textarea::placeholder {
+    color: var(--faint);
+  }
+  .input:hover,
+  .textarea:hover,
+  .select:hover {
+    border-color: var(--border-strong);
+  }
+  .input:focus,
+  .textarea:focus,
+  .select:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+  .input:disabled,
+  .textarea:disabled,
+  .select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .input-lg {
+    padding: 11px 12px;
+    font-size: 14px;
+  }
+  .label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .hint {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .field-error {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--danger);
+  }
+  .checkbox {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xs);
+    background: var(--bg);
+    cursor: pointer;
+    display: inline-grid;
+    place-content: center;
+  }
+  .checkbox:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .checkbox:checked::after {
+    content: "✓";
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--on-accent);
+  }
+
+  /* ---------- Suprafețe ---------- */
+  .card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+  .card-pad {
+    padding: 14px;
+  }
+  .card-hover {
+    transition: border-color var(--t-fast), background var(--t-fast);
+  }
+  .card-hover:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+  .hairline {
+    border-color: var(--border);
+  }
+  .divider {
+    height: 1px;
+    background: var(--border);
+    border: 0;
+  }
+  .paper {
+    background: var(--paper);
+    color: var(--paper-ink);
+    border-radius: var(--radius-sm);
+  }
+
+  /* ---------- Badge-uri și chip-uri ---------- */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.6;
+    border-radius: var(--radius-badge);
+    background: var(--bg-hover);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge-accent {
+    background: var(--accent-fill);
+    color: var(--accent);
+  }
+  .badge-ok {
+    background: var(--ok-fill);
+    color: var(--ok);
+  }
+  .badge-warn {
+    background: var(--warn-fill);
+    color: var(--warn);
+  }
+  .badge-danger {
+    background: var(--danger-fill);
+    color: var(--danger);
+  }
+  .badge-pillar {
+    background: var(--pillar-fill);
+    color: var(--pillar);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 8px;
+    font-size: 11px;
+    line-height: 1.7;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+    white-space: nowrap;
+  }
+  .chip:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .chip-active,
+  .chip[aria-pressed="true"],
+  .chip[aria-selected="true"] {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-fill);
+  }
+
+  /* ---------- Mesaje ---------- */
+  .msg {
+    padding: 8px 10px;
+    font-size: 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text);
+  }
+  .msg-error {
+    background: var(--danger-fill);
+    border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+    color: var(--danger);
+  }
+  .msg-warn {
+    background: var(--warn-fill);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+    color: var(--warn);
+  }
+  .msg-ok {
+    background: var(--ok-fill);
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+    color: var(--ok);
+  }
+  .msg-info {
+    background: var(--accent-fill-soft);
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    color: var(--text);
+  }
+
+  /* ---------- Tabel ---------- */
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .table th {
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  .table tr:last-child td {
+    border-bottom: 0;
+  }
+  .table tbody tr {
+    transition: background var(--t-fast);
+  }
+  .table tbody tr:hover {
+    background: var(--bg-hover);
+  }
+
+  /* ---------- Bară de cotă ---------- */
+  .quota {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    overflow: hidden;
+  }
+  .quota > span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 240ms ease;
+  }
+
+  /* ---------- Modal ---------- */
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: var(--scrim);
+  }
+  .modal {
+    width: 100%;
+    max-width: 480px;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-modal);
+  }
+
+  /* ---------- Marketing ---------- */
+  .display {
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 1.02;
+  }
+  .headline {
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+  }
+  .lead {
+    font-size: 17px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .container-page {
+    width: 100%;
+    max-width: 1120px;
+    margin-inline: auto;
+    padding-inline: 20px;
+  }
+  @media (min-width: 768px) {
+    .container-page {
+      padding-inline: 32px;
+    }
+  }
+
+  /* ==========================================================================
+     Kit UI (src/components/ui) — clase adăugate, nu redenumi/șterge.
+     ========================================================================== */
+
+  /* Spinner discret: inel de 1.5px, 3/4 vizibil. */
+  .spinner {
+    display: inline-block;
+    flex: none;
+    width: 1em;
+    height: 1em;
+    border: 1.5px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 999px;
+    opacity: 0.85;
+    animation: deacord-spin 700ms linear infinite;
+  }
+  .skeleton {
+    display: block;
+    background: var(--bg-hover);
+    border-radius: var(--radius-sm);
+    animation: deacord-pulse 1.6s ease-in-out infinite;
+  }
+
+  /* Checkbox nedeterminat + radio */
+  .checkbox:indeterminate {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .checkbox:indeterminate::after {
+    content: "";
+    width: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--on-accent);
+  }
+  .checkbox:disabled,
+  .radio:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .checkbox:hover:not(:checked):not(:disabled),
+  .radio:hover:not(:checked):not(:disabled) {
+    border-color: var(--muted);
+  }
+  .radio {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--bg);
+    cursor: pointer;
+    transition: border-color var(--t-fast), background var(--t-fast);
+  }
+  .radio:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: inset 0 0 0 3px var(--bg);
+  }
+
+  /* Câmp invalid */
+  .input[aria-invalid="true"],
+  .textarea[aria-invalid="true"],
+  .select[aria-invalid="true"] {
+    border-color: color-mix(in srgb, var(--danger) 70%, transparent);
+  }
+  .input[aria-invalid="true"]:focus,
+  .textarea[aria-invalid="true"]:focus,
+  .select[aria-invalid="true"]:focus {
+    border-color: var(--danger);
+  }
+  .select {
+    appearance: none;
+    padding-right: 28px;
+    background-image: none;
+    cursor: pointer;
+  }
+  .textarea {
+    resize: vertical;
+    line-height: 1.5;
+  }
+  /* Ascunde controalele native ale câmpurilor de căutare și numerice */
+  .input[type="search"]::-webkit-search-cancel-button {
+    appearance: none;
+  }
+
+  /* Tastă */
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--muted);
+    background: var(--bg-hover);
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  /* Tabel care devine listă de rânduri stivuite sub 640px */
+  @media (max-width: 639.98px) {
+    .table-stack thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .table-stack,
+    .table-stack tbody,
+    .table-stack tr,
+    .table-stack td {
+      display: block;
+      width: 100%;
+    }
+    .table-stack tr {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .table-stack tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .table-stack td {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 3px 0;
+      border-bottom: 0;
+      text-align: right;
+    }
+    .table-stack td[data-label]::before {
+      content: attr(data-label);
+      flex: none;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-align: left;
+    }
+    .table-stack td[data-primary] {
+      display: block;
+      padding-bottom: 6px;
+      text-align: left;
+    }
+    .table-stack td[data-primary]::before {
+      content: none;
+    }
+  }
+
+  /* Cod pe mai multe rânduri */
+  .code-block {
+    margin: 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text);
+    background: var(--bg);
+    tab-size: 2;
+  }
+
+  /* Legătură de salt pentru tastatură */
+  .skip-link {
+    position: absolute;
+    left: 12px;
+    top: -48px;
+    z-index: 100;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--on-accent);
+    background: var(--accent);
+    border-radius: var(--radius-md);
+  }
+  .skip-link:focus {
+    top: 12px;
+  }
+}
+
+@keyframes deacord-spin {
   to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: rotate(360deg);
   }
 }
-
-.rise {
-  animation: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.rise-delay-1 {
-  animation-delay: 80ms;
-}
-.rise-delay-2 {
-  animation-delay: 160ms;
-}
-.rise-delay-3 {
-  animation-delay: 240ms;
+@keyframes deacord-pulse {
+  50% {
+    opacity: 0.5;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rise {
-    animation: none;
+  * {
+    transition: none !important;
+    animation: none !important;
   }
-  .btn-primary:hover {
-    transform: none;
+  html {
+    scroll-behavior: auto;
   }
 }
 
-input,
-textarea,
-select {
-  font: inherit;
-}
-
-.focus-ring:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+/* Nestratificat intenționat: clasa `.table` coincide cu utilitarul Tailwind
+   `table` (display: table), care altfel ar câștiga în fața modului stivuit. */
+@media (max-width: 639.98px) {
+  .table.table-stack {
+    display: block;
+  }
 }

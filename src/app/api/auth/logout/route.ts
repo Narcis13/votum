@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
-import { destroySession } from "@/lib/auth";
+import { apiHandler, destroySession } from "@/lib/auth";
 
-export async function POST() {
+export const POST = apiHandler(async () => {
   await destroySession();
-  return NextResponse.json({ ok: true });
-}
+  return Response.json({ ok: true });
+});

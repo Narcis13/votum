@@ -42,3 +42,11 @@ next-env.d.ts
 
 # local data
 /data/
+
+# parallel dev sandboxes
+/.next-*/
+/data-*/
+
+# playwright
+/test-results/
+/playwright-report/

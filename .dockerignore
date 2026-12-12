@@ -1,0 +1,14 @@
+node_modules
+.next
+.next-*
+data
+data-*
+.git
+.claude
+.env*
+!.env.example
+*.pem
+tests
+test-results
+playwright-report
+.DS_Store

@@ -1,176 +1,85 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import fs from "fs";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import bcrypt from "bcryptjs";
 import path from "path";
 import * as schema from "./schema";
-import { hashApiKey, sha256 } from "../crypto";
-import { apiKeyPlain, id } from "../ids";
-import bcrypt from "bcryptjs";
+import { hashApiKey } from "../crypto";
+import { id } from "../ids";
+import { DB_PATH, ensureDataDirs } from "../paths";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "votum.db");
+export const DEMO_EMAIL = "demo@deacord.eu";
+export const DEMO_PASSWORD = "demo1234";
+export const DEMO_API_KEY = "deacord_test_demo_key_for_agents_0000000000000001";
 
-function ensureDirs() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(path.join(DATA_DIR, "uploads"), { recursive: true });
-  fs.mkdirSync(path.join(DATA_DIR, "sealed"), { recursive: true });
-}
+/** Cont demo: implicit doar în afara producției; în producție doar cu DEACORD_SEED_DEMO=1. */
+function seedDemo(sqlite: Database.Database) {
+  const wanted =
+    process.env.DEACORD_SEED_DEMO === "1" ||
+    (process.env.NODE_ENV !== "production" && process.env.DEACORD_SEED_DEMO !== "0");
+  if (!wanted) return;
+  if (sqlite.prepare("SELECT id FROM users WHERE email = ?").get(DEMO_EMAIL)) return;
 
-function migrate(sqlite: Database.Database) {
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      email TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS api_keys (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      name TEXT NOT NULL,
-      key_hash TEXT NOT NULL,
-      key_prefix TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      last_used_at INTEGER
-    );
-    CREATE TABLE IF NOT EXISTS envelopes (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      title TEXT NOT NULL,
-      status TEXT NOT NULL,
-      file_name TEXT NOT NULL,
-      file_path TEXT NOT NULL,
-      sealed_path TEXT,
-      document_hash TEXT NOT NULL,
-      sealed_hash TEXT,
-      message TEXT,
-      created_at INTEGER NOT NULL,
-      completed_at INTEGER
-    );
-    CREATE TABLE IF NOT EXISTS signers (
-      id TEXT PRIMARY KEY,
-      envelope_id TEXT NOT NULL REFERENCES envelopes(id),
-      name TEXT NOT NULL,
-      email TEXT NOT NULL,
-      order_index INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL,
-      token TEXT NOT NULL UNIQUE,
-      sign_url TEXT,
-      signed_at INTEGER,
-      signature_data TEXT,
-      ip_address TEXT,
-      user_agent TEXT,
-      consent_text TEXT
-    );
-    CREATE TABLE IF NOT EXISTS fields (
-      id TEXT PRIMARY KEY,
-      envelope_id TEXT NOT NULL REFERENCES envelopes(id),
-      signer_id TEXT NOT NULL REFERENCES signers(id),
-      type TEXT NOT NULL,
-      page INTEGER NOT NULL,
-      x REAL NOT NULL,
-      y REAL NOT NULL,
-      width REAL NOT NULL,
-      height REAL NOT NULL,
-      required INTEGER NOT NULL DEFAULT 1,
-      value TEXT
-    );
-    CREATE TABLE IF NOT EXISTS audit_events (
-      id TEXT PRIMARY KEY,
-      envelope_id TEXT NOT NULL REFERENCES envelopes(id),
-      signer_id TEXT,
-      event TEXT NOT NULL,
-      detail TEXT,
-      ip_address TEXT,
-      user_agent TEXT,
-      hash TEXT NOT NULL,
-      prev_hash TEXT,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      expires_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-  `);
-}
-
-function seed(sqlite: Database.Database) {
-  const existing = sqlite.prepare("SELECT id FROM users WHERE email = ?").get(
-    "demo@votum.app",
-  );
-  if (existing) return;
-
-  const userId = id("usr");
   const now = Date.now();
-  const passwordHash = bcrypt.hashSync("demo1234", 10);
-  sqlite
-    .prepare(
-      `INSERT INTO users (id, email, name, password_hash, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    )
-    .run(userId, "demo@votum.app", "Demo Votum", passwordHash, now);
-
-  const plain = "votum_live_demo_key_for_agents_000000000001";
-  sqlite
-    .prepare(
-      `INSERT INTO api_keys (id, user_id, name, key_hash, key_prefix, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      id("key"),
-      userId,
-      "Demo agent key",
-      hashApiKey(plain),
-      plain.slice(0, 16),
-      now,
-    );
-
-  // Write demo credentials for agents
-  fs.writeFileSync(
-    path.join(DATA_DIR, "DEMO.md"),
-    `# Votum demo credentials
-
-Email: demo@votum.app
-Password: demo1234
-API key: ${plain}
-
-Base URL: http://localhost:3000
-OpenAPI: http://localhost:3000/api/v1/openapi.json
-Agent card: http://localhost:3000/.well-known/agent.json
-`,
-  );
+  const userId = id("usr");
+  const orgId = id("org");
+  const tx = sqlite.transaction(() => {
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, email, name, password_hash, email_verified_at, totp_enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      )
+      .run(userId, DEMO_EMAIL, "Ana Demo", bcrypt.hashSync(DEMO_PASSWORD, 10), now, now);
+    sqlite
+      .prepare(
+        `INSERT INTO organizations (id, name, plan, plan_status, billing_cycle, seats, default_reminder_days, created_at)
+         VALUES (?, ?, 'pro', 'active', 'yearly', 5, 3, ?)`,
+      )
+      .run(orgId, "Demo SRL", now);
+    sqlite
+      .prepare(`INSERT INTO memberships (id, org_id, user_id, role, created_at) VALUES (?, ?, ?, 'owner', ?)`)
+      .run(id("mem"), orgId, userId, now);
+    sqlite
+      .prepare(
+        `INSERT INTO api_keys (id, org_id, user_id, name, mode, key_hash, key_prefix, created_at)
+         VALUES (?, ?, ?, ?, 'test', ?, ?, ?)`,
+      )
+      .run(id("key"), orgId, userId, "Cheie demo (test)", hashApiKey(DEMO_API_KEY), DEMO_API_KEY.slice(0, 18), now);
+  });
+  tx();
 }
 
 const globalForDb = globalThis as unknown as {
-  __votumDb?: ReturnType<typeof drizzle<typeof schema>>;
-  __votumSqlite?: Database.Database;
+  __deacordDb?: ReturnType<typeof drizzle<typeof schema>>;
+  __deacordSqlite?: Database.Database;
 };
 
 function createDb() {
-  ensureDirs();
+  ensureDataDirs();
   const sqlite = new Database(DB_PATH);
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
-  migrate(sqlite);
-  seed(sqlite);
-  return { sqlite, db: drizzle(sqlite, { schema }) };
+  sqlite.pragma("busy_timeout = 5000");
+  const db = drizzle(sqlite, { schema });
+  migrate(db, {
+    migrationsFolder: process.env.DEACORD_MIGRATIONS_DIR || path.join(process.cwd(), "drizzle"),
+  });
+  seedDemo(sqlite);
+  return { sqlite, db };
 }
 
 export function getDb() {
-  if (!globalForDb.__votumDb) {
+  if (!globalForDb.__deacordDb) {
     const { sqlite, db } = createDb();
-    globalForDb.__votumSqlite = sqlite;
-    globalForDb.__votumDb = db;
+    globalForDb.__deacordSqlite = sqlite;
+    globalForDb.__deacordDb = db;
   }
-  return globalForDb.__votumDb!;
+  return globalForDb.__deacordDb!;
 }
 
 export function getSqlite() {
   getDb();
-  return globalForDb.__votumSqlite!;
+  return globalForDb.__deacordSqlite!;
 }
 
 export { schema };

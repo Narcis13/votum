@@ -1,40 +1,16 @@
-import { NextResponse } from "next/server";
-import { authenticateApiKey, getCurrentUser } from "@/lib/auth";
-import { getEnvelopeForUser } from "@/lib/envelopes";
+import { getOrgEnvelope } from "@/lib/envelopes";
+import { serializeAudit } from "@/lib/envelopes/serialize";
+import { verifyAuditTrail } from "@/lib/audit";
+import { requireAuth, route } from "@/lib/envelopes/http";
 
-async function resolveUser(req: Request) {
-  const apiUser = await authenticateApiKey(req.headers.get("authorization"));
-  if (apiUser) return apiUser;
-  return getCurrentUser();
-}
-
-export async function GET(
-  req: Request,
-  ctx: { params: Promise<{ id: string }> },
-) {
-  const user = await resolveUser(req);
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const { id } = await ctx.params;
-  const data = await getEnvelopeForUser(user.id, id);
-  if (!data) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-  return NextResponse.json({
-    envelopeId: id,
-    events: data.audit
-      .slice()
-      .reverse()
-      .map((a) => ({
-        id: a.id,
-        event: a.event,
-        detail: a.detail,
-        signerId: a.signerId,
-        ipAddress: a.ipAddress,
-        hash: a.hash,
-        prevHash: a.prevHash,
-        createdAt: a.createdAt.toISOString(),
-      })),
+/** GET /api/v1/envelopes/:id/audit — jurnalul înlănțuit + verificarea lanțului. */
+export const GET = route(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
+  const ctx = await requireAuth(req);
+  const { id } = await params;
+  const env = getOrgEnvelope(ctx.org.id, id);
+  return Response.json({
+    envelopeId: env.id,
+    chain: verifyAuditTrail(env.id),
+    events: serializeAudit(env.id),
   });
-}
+});

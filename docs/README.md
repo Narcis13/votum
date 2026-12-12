@@ -1,42 +1,39 @@
-# Documentație Votum
+# Documentație DeAcord
 
-Votum este o platformă SaaS de **semnătură electronică simplă (SES)**, gândită pentru fluxuri rapide între oameni și pentru integrare prin API / agenți AI.
+DeAcord este o platformă de semnătură electronică pentru firmele din România: semnătură simplă în toate planurile, semnătură avansată cu confirmare OTP (SMS, WhatsApp, email) în Pro, sigiliu PAdES pe documentul final și dovezi verificabile offline. Totul e disponibil și prin API, pentru integrări și agenți AI.
 
 ## Cuprins
 
 | Document | Descriere |
 | --- | --- |
-| [GHID-SEMNARE.md](./GHID-SEMNARE.md) | Procesul de semnare, ce presupune SES și cum verifici un document |
-| [VERIFICARE-OFFLINE.md](./VERIFICARE-OFFLINE.md) | Sigiliul PAdES, dovezile încorporate și cum verifici fără internet |
+| [GHID-SEMNARE.md](./GHID-SEMNARE.md) | Procesul de semnare și cum verifici un document semnat |
+| [VERIFICARE-OFFLINE.md](./VERIFICARE-OFFLINE.md) | Sigiliul PAdES, dovezile încorporate și verificarea fără internet |
 | [ARHITECTURA.md](./ARHITECTURA.md) | Stack, module, fluxuri de date, structura proiectului |
-| [API.md](./API.md) | Endpoint-uri REST, autentificare, exemple |
+| [API.md](./API.md) | Endpoint-uri REST, autentificare, webhooks, exemple |
 
-## În aplicație
+## Pe site
 
-Aceleași materiale sunt disponibile și în UI:
+- Documentație: `/docs`
+- Ghid de semnare: `/docs/ghid-semnare`
+- Referința API: `/docs/api` (conținut în `src/app/docs/api/reference.ts`)
+- Verificare în browser: `/verify`
+- OpenAPI: `/api/v1/openapi.json`
+- Agenți AI: `/.well-known/agent.json`, `/llms.txt`
+- Valoare juridică și securitate: `/securitate`
 
-- Hub documentație: `/docs`
-- Ghid semnare: `/docs/ghid-semnare`
-- API: `/docs/api`
-- OpenAPI machine-readable: `/api/v1/openapi.json`
-- Agent card: `/.well-known/agent.json`
-- `llms.txt`: `/llms.txt`
+## Cadru legal, pe scurt
 
-## Cadru legal (rezumat)
+- **eIDAS**, Regulamentul (UE) nr. 910/2014: definește semnătura electronică simplă, avansată și calificată. Unei semnături electronice nu i se pot refuza efectul juridic și admisibilitatea ca probă doar pentru că e electronică (art. 25 alin. (1)).
+- **Legea nr. 214/2024**: aplică eIDAS în România și stabilește când semnătura simplă sau avansată are efectul semnăturii olografe. Verifică forma în vigoare înainte să te bazezi pe un articol anume.
 
-- **eIDAS** — Regulamentul (UE) nr. 910/2014: definește semnătura electronică și spune că nu poate fi refuzată ca probă doar pentru că este electronică sau pentru că nu este calificată (art. 25 alin. (1)).
-- **Legea 214/2024** (România): creează cadrul intern de aplicare a eIDAS; definește SES; stabilește efectele și condițiile în care SES / AES au forța semnăturii olografe.
-
-Votum implementează **semnătură electronică simplă**, nu semnătură avansată cu OTP și nu semnătură calificată (QES). Documentul final poartă însă un **sigiliu electronic PAdES al platformei**, verificabil offline.
+DeAcord oferă semnătură simplă și avansată (cu OTP), nu semnătură calificată (QES). Documentul final poartă un sigiliu electronic PAdES al platformei. Informațiile de mai sus sunt generale, nu consultanță juridică.
 
 ## Pornire rapidă
 
 ```bash
-cd ~/newme/votum
 npm install
 npm run sample-pdf
 npm run dev
 ```
 
-Demo: `demo@votum.app` / `demo1234`  
-API key: `votum_live_demo_key_for_agents_000000000001`
+Cont demo (doar în afara producției): `demo@deacord.eu` / `demo1234`, cheie API de test `deacord_test_demo_key_for_agents_0000000000000001`.

@@ -1,131 +1,74 @@
-import { NextResponse } from "next/server";
-import { authenticateApiKey, getCurrentUser } from "@/lib/auth";
-import { createEnvelope, listEnvelopes } from "@/lib/envelopes";
+import { createEnvelope, getEnvelopeDetail, listEnvelopes, type EnvelopeInput } from "@/lib/envelopes";
+import { documentsFromJson, filesFromForm, metaOf, readJson, requireAuth, route } from "@/lib/envelopes/http";
+import { ApiError } from "@/lib/auth";
 
-async function resolveUser(req: Request) {
-  const apiUser = await authenticateApiKey(req.headers.get("authorization"));
-  if (apiUser) return apiUser;
-  return getCurrentUser();
-}
+/** GET /api/v1/envelopes?q=&status=sent,completed&tag=&page=1&pageSize=20&sort=created_desc */
+export const GET = route(async (req: Request) => {
+  const ctx = await requireAuth(req);
+  const sp = new URL(req.url).searchParams;
+  const query = Object.fromEntries(
+    ["q", "status", "tag", "page", "pageSize", "sort"].flatMap((k) => (sp.get(k) ? [[k, sp.get(k)!]] : [])),
+  );
+  return Response.json(listEnvelopes(ctx, query));
+});
 
-export async function GET(req: Request) {
-  const user = await resolveUser(req);
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const items = await listEnvelopes(user.id);
-  return NextResponse.json({
-    data: items.map((e) => ({
-      id: e.id,
-      title: e.title,
-      status: e.status,
-      fileName: e.fileName,
-      documentHash: e.documentHash,
-      sealedHash: e.sealedHash,
-      createdAt: e.createdAt.toISOString(),
-      completedAt: e.completedAt?.toISOString() ?? null,
-    })),
-  });
-}
-
-export async function POST(req: Request) {
-  const user = await resolveUser(req);
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
+function parseJsonField(value: FormDataEntryValue | null, name: string) {
+  if (value === null || value === "") return undefined;
   try {
-    const contentType = req.headers.get("content-type") || "";
-    let title = "";
-    let fileName = "document.pdf";
-    let message = "";
-    let send = true;
-    let signers: Array<{ name: string; email: string }> = [];
-    let fields:
-      | Array<{
-          signerEmail: string;
-          type: string;
-          page: number;
-          x: number;
-          y: number;
-          width: number;
-          height: number;
-        }>
-      | undefined;
-    let fileBuffer: Buffer;
-
-    if (contentType.includes("multipart/form-data")) {
-      const form = await req.formData();
-      title = String(form.get("title") || "Document");
-      message = String(form.get("message") || "");
-      send = String(form.get("send") || "true") !== "false";
-      const file = form.get("file");
-      if (!(file instanceof File)) {
-        return NextResponse.json({ error: "file required" }, { status: 400 });
-      }
-      fileName = file.name || fileName;
-      fileBuffer = Buffer.from(await file.arrayBuffer());
-      const signersRaw = String(form.get("signers") || "[]");
-      signers = JSON.parse(signersRaw);
-      const fieldsRaw = form.get("fields");
-      if (fieldsRaw) fields = JSON.parse(String(fieldsRaw));
-    } else {
-      const body = await req.json();
-      title = String(body.title || "Document");
-      fileName = String(body.fileName || "document.pdf");
-      message = String(body.message || "");
-      send = body.send !== false;
-      signers = body.signers || [];
-      fields = body.fields;
-      if (!body.fileBase64) {
-        return NextResponse.json(
-          { error: "fileBase64 required" },
-          { status: 400 },
-        );
-      }
-      fileBuffer = Buffer.from(String(body.fileBase64), "base64");
-    }
-
-    if (!signers.length) {
-      return NextResponse.json(
-        { error: "At least one signer required" },
-        { status: 400 },
-      );
-    }
-
-    const created = await createEnvelope({
-      userId: user.id,
-      title,
-      fileName,
-      fileBuffer,
-      message,
-      signers,
-      fields,
-      send,
-    });
-
-    return NextResponse.json(
-      {
-        id: created.envelopeId,
-        status: send ? "sent" : "draft",
-        documentHash: created.documentHash,
-        signers: created.signers.map((s) => ({
-          id: s.id,
-          name: s.name,
-          email: s.email,
-          signUrl: s.signUrl,
-        })),
-        links: {
-          self: `/api/v1/envelopes/${created.envelopeId}`,
-          audit: `/api/v1/envelopes/${created.envelopeId}/audit`,
-        },
-      },
-      { status: 201 },
-    );
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Eroare" },
-      { status: 400 },
-    );
+    return JSON.parse(String(value));
+  } catch {
+    throw new ApiError(400, `Câmpul „${name}” trebuie să fie JSON valid`, "invalid_json");
   }
 }
+
+/**
+ * POST /api/v1/envelopes
+ *  - multipart/form-data: fișiere în `files` (repetat) + `data` (JSON cu restul
+ *    câmpurilor) SAU câmpuri individuale (title, message, signers, fields, tags,
+ *    signingOrder, signatureLevel, reminderDays, expiresInDays, redirectUrl, send);
+ *  - application/json: `documents: [{ fileName, contentBase64 }]` + restul câmpurilor.
+ * Implicit creează o ciornă; `send: true` o trimite imediat.
+ */
+export const POST = route(async (req: Request) => {
+  const ctx = await requireAuth(req);
+  const contentType = req.headers.get("content-type") || "";
+  let body: Record<string, unknown>;
+  let documents: Array<{ fileName: string; buffer: Buffer }>;
+  if (contentType.includes("multipart/form-data")) {
+    const form = await req.formData();
+    documents = await filesFromForm(form);
+    const data = parseJsonField(form.get("data"), "data");
+    if (data && typeof data === "object") body = data as Record<string, unknown>;
+    else {
+      body = {};
+      for (const k of ["title", "message", "signingOrder", "signatureLevel", "redirectUrl"]) {
+        const v = form.get(k);
+        if (typeof v === "string" && v !== "") body[k] = v;
+      }
+      for (const k of ["signers", "fields"]) {
+        const v = parseJsonField(form.get(k), k);
+        if (v !== undefined) body[k] = v;
+      }
+      const tags = form.get("tags");
+      if (typeof tags === "string" && tags) {
+        body.tags = tags.trim().startsWith("[") ? parseJsonField(tags, "tags") : tags.split(",").map((t) => t.trim()).filter(Boolean);
+      }
+      for (const k of ["reminderDays", "expiresInDays"]) {
+        const v = form.get(k);
+        if (typeof v === "string" && v !== "") body[k] = Number(v);
+      }
+      const send = form.get("send");
+      if (typeof send === "string") body.send = send === "true" || send === "1";
+    }
+  } else {
+    body = await readJson(req);
+    documents = documentsFromJson(body);
+  }
+  const { documents: _ignored, fileBase64: _f, fileName: _n, ...rest } = body;
+  void _ignored;
+  void _f;
+  void _n;
+  const input = { ...rest, signers: Array.isArray(rest.signers) ? rest.signers : [], documents } as EnvelopeInput;
+  const created = await createEnvelope(ctx, input, await metaOf(req));
+  return Response.json(getEnvelopeDetail(ctx, created.envelopeId), { status: 201 });
+});

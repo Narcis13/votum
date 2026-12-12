@@ -1,235 +1,262 @@
-import { PDFDocument, rgb, StandardFonts, AFRelationship } from "pdf-lib";
-import fs from "fs";
-import path from "path";
+/**
+ * Sigilarea unui plic finalizat:
+ *   documente unite (în ordine) → câmpuri completate (semnături, inițiale,
+ *   date, text, bife, ștampile) → filigran TEST (dacă e cazul) →
+ *   certificat de finalizare → dovezi JSON + anexe încorporate →
+ *   sigiliu PAdES (ETSI.CAdES.detached, opțional cu marcă temporală RFC 3161).
+ *
+ * Modul pur: nu atinge baza de date. Primește tot ce are nevoie în SealInput.
+ */
+import {
+  AFRelationship,
+  PDFDocument,
+  PDFPage,
+  concatTransformationMatrix,
+  degrees,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+} from "pdf-lib";
 import { SignPdf } from "@signpdf/signpdf";
 import { pdflibAddPlaceholder } from "@signpdf/placeholder-pdf-lib";
 import { SUBFILTER_ETSI_CADES_DETACHED } from "@signpdf/utils";
 import { sha256 } from "../crypto";
 import { getSealIdentity } from "../pades/keystore";
-import { VotumSealSigner } from "../pades/cms";
+import { DeacordSealSigner } from "../pades/cms";
 import { EVIDENCE_FILE_NAME, type Evidence } from "../verify/verify-pdf";
+import { embedFonts, type Fonts } from "./fonts";
+import { appendCertificate, type CertificateImage } from "./certificate";
 
-export type SealField = {
+export const SEAL_NAME = "DeAcord Electronic Seal";
+
+export type RenderField = {
+  documentId: string;
+  type: string;
   page: number;
+  /** Procente 0–100, origine stânga-sus. */
   x: number;
   y: number;
   width: number;
   height: number;
-  type: string;
-  value?: string | null;
-  signaturePng?: string | null; // data URL
-  typedName?: string | null;
+  text?: string | null;
+  image?: CertificateImage | null;
+  checked?: boolean;
 };
 
 export type SealInput = {
-  sourcePath: string;
-  outputPath: string;
-  title: string;
-  envelopeId: string;
-  documentHash: string;
-  signers: Array<{
-    name: string;
-    email: string;
-    signedAt: string;
-    ip?: string | null;
-  }>;
-  fields: SealField[];
-  auditLines: Array<{ at: string; event: string; detail?: string | null }>;
-  /** Dovezile complete, încorporate în PDF și acoperite de sigiliu. */
   evidence: Evidence;
-  /** Momentul sigilării: apare în /M și în certificat. */
-  sealedAt: Date;
+  /** În ordinea din plic. */
+  documents: Array<{ id: string; buffer: Buffer }>;
+  fields: RenderField[];
+  signatureImages: Record<string, CertificateImage | null>;
+  attachments: Array<{ embeddedAs: string; buffer: Buffer; mimeType: string; description: string }>;
 };
 
-function dataUrlToBytes(dataUrl: string) {
-  const base64 = dataUrl.split(",")[1];
-  return Buffer.from(base64, "base64");
+export type SealResult = {
+  bytes: Buffer;
+  sha256: string;
+  pageCount: number;
+  documentPages: number;
+  timestamp: { ok: boolean; error?: string } | null;
+};
+
+/** Detectează PNG / JPEG după primii octeți. */
+export function imageKind(bytes: Uint8Array): "png" | "jpg" | null {
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
+  return null;
 }
 
-function pdfSafe(text: string) {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\x20-\x7E]/g, "?");
+/**
+ * Desenează în coordonatele *vizuale* ale paginii (cum o vede utilizatorul în
+ * viewer: ține cont de /Rotate și de originea CropBox), origine stânga-jos.
+ */
+function drawInVisualSpace(page: PDFPage, draw: (width: number, height: number) => void) {
+  const box = page.getCropBox();
+  const angle = ((page.getRotation().angle % 360) + 360) % 360;
+  const W = box.width;
+  const H = box.height;
+  let m: [number, number, number, number, number, number];
+  let vw = W;
+  let vh = H;
+  if (angle === 90) {
+    m = [0, 1, -1, 0, W, 0];
+    vw = H;
+    vh = W;
+  } else if (angle === 180) {
+    m = [-1, 0, 0, -1, W, H];
+  } else if (angle === 270) {
+    m = [0, -1, 1, 0, 0, H];
+    vw = H;
+    vh = W;
+  } else {
+    m = [1, 0, 0, 1, 0, 0];
+  }
+  m[4] += box.x;
+  m[5] += box.y;
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m));
+  draw(vw, vh);
+  page.pushOperators(popGraphicsState());
 }
 
-export async function sealDocument(input: SealInput) {
-  const bytes = fs.readFileSync(input.sourcePath);
-  const pdf = await PDFDocument.load(bytes);
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
+function fitText(font: Fonts["regular"], text: string, maxW: number, maxSize: number, minSize = 5) {
+  let size = maxSize;
+  while (size > minSize && font.widthOfTextAtSize(text, size) > maxW) size -= 0.5;
+  let out = text;
+  if (font.widthOfTextAtSize(out, size) > maxW) {
+    while (out.length > 1 && font.widthOfTextAtSize(out + "…", size) > maxW) out = out.slice(0, -1);
+    out += "…";
+  }
+  return { text: out, size };
+}
 
-  for (const field of input.fields) {
-    const pageIndex = Math.max(0, field.page - 1);
-    const page = pdf.getPage(pageIndex);
-    const { width: pageW, height: pageH } = page.getSize();
-    // Coordinates stored as percentages of page size (0-100)
-    const x = (field.x / 100) * pageW;
-    const y = pageH - (field.y / 100) * pageH - (field.height / 100) * pageH;
-    const w = (field.width / 100) * pageW;
-    const h = (field.height / 100) * pageH;
+async function renderField(pdf: PDFDocument, page: PDFPage, fonts: Fonts, f: RenderField) {
+  const image = f.image
+    ? await (f.image.kind === "png" ? pdf.embedPng(f.image.bytes) : pdf.embedJpg(f.image.bytes)).catch(() => null)
+    : null;
+  drawInVisualSpace(page, (pw, ph) => {
+    const w = (f.width / 100) * pw;
+    const h = (f.height / 100) * ph;
+    const x = (f.x / 100) * pw;
+    const y = ph - (f.y / 100) * ph - h;
+    const ink = rgb(0.06, 0.14, 0.38);
 
-    if (field.type === "signature" && field.signaturePng) {
-      try {
-        const img = await pdf.embedPng(dataUrlToBytes(field.signaturePng));
-        page.drawImage(img, { x, y, width: w, height: h });
-      } catch {
-        page.drawText(pdfSafe(field.typedName || "Semnat"), {
-          x: x + 4,
-          y: y + h / 2 - 6,
-          size: 14,
-          font: fontBold,
-          color: rgb(0.05, 0.1, 0.2),
-        });
+    if (f.type === "checkbox") {
+      const s = Math.min(w, h) * 0.9;
+      const bx = x + (w - s) / 2;
+      const by = y + (h - s) / 2;
+      page.drawRectangle({ x: bx, y: by, width: s, height: s, borderColor: rgb(0.2, 0.22, 0.28), borderWidth: Math.max(0.6, s / 18) });
+      if (f.checked) {
+        const t = Math.max(1, s / 9);
+        page.drawLine({ start: { x: bx + s * 0.2, y: by + s * 0.52 }, end: { x: bx + s * 0.42, y: by + s * 0.28 }, thickness: t, color: ink });
+        page.drawLine({ start: { x: bx + s * 0.42, y: by + s * 0.28 }, end: { x: bx + s * 0.82, y: by + s * 0.76 }, thickness: t, color: ink });
       }
-    } else if (field.type === "signature" && field.typedName) {
-      page.drawText(pdfSafe(field.typedName), {
-        x: x + 4,
-        y: y + h / 2 - 6,
-        size: Math.min(18, h * 0.45),
-        font: fontBold,
-        color: rgb(0.05, 0.1, 0.2),
-      });
-    } else if (field.type === "date") {
-      page.drawText(
-        pdfSafe(field.value || new Date().toLocaleDateString("en-GB")),
-        {
-          x: x + 2,
-          y: y + h / 2 - 4,
-          size: 10,
-          font,
-          color: rgb(0.1, 0.12, 0.16),
-        },
-      );
-    } else if (field.value) {
-      page.drawText(pdfSafe(field.value), {
-        x: x + 2,
-        y: y + h / 2 - 4,
-        size: 10,
-        font,
-        color: rgb(0.1, 0.12, 0.16),
-      });
+      return;
     }
 
-    // Subtle field underline
-    page.drawLine({
-      start: { x, y: y - 1 },
-      end: { x: x + w, y: y - 1 },
-      thickness: 0.5,
-      color: rgb(0.12, 0.37, 1),
-      opacity: 0.35,
-    });
-  }
+    if (image) {
+      const scale = Math.min(w / image.width, h / image.height);
+      const iw = image.width * scale;
+      const ih = image.height * scale;
+      page.drawImage(image, { x: x + (w - iw) / 2, y: y + (h - ih) / 2, width: iw, height: ih });
+      return;
+    }
 
-  // Certificate page
-  const cert = pdf.addPage([595, 842]);
-  const { width, height } = cert.getSize();
-  cert.drawRectangle({
-    x: 0,
-    y: 0,
-    width,
-    height,
-    color: rgb(0.95, 0.96, 0.97),
-  });
-  cert.drawText("VOTUM - Certificat de semnare", {
-    x: 48,
-    y: height - 64,
-    size: 18,
-    font: fontBold,
-    color: rgb(0.04, 0.07, 0.12),
-  });
-  cert.drawText("Semnatura electronica simpla (SES) / eIDAS / Legea 214/2024", {
-    x: 48,
-    y: height - 86,
-    size: 10,
-    font,
-    color: rgb(0.35, 0.4, 0.48),
-  });
-
-  const meta = [
-    `Document: ${input.title}`,
-    `Envelope ID: ${input.envelopeId}`,
-    `Hash document original (SHA-256): ${input.documentHash}`,
-    `Sigilat: ${input.sealedAt.toISOString()}`,
-    "",
-    "Semnatari:",
-    ...input.signers.map(
-      (s, i) =>
-        `  ${i + 1}. ${s.name} <${s.email}> / ${s.signedAt}${s.ip ? ` / IP ${s.ip}` : ""}`,
-    ),
-    "",
-    "Jurnal de audit (extras):",
-    ...input.auditLines.slice(0, 18).map(
-      (a) => `  ${a.at} / ${a.event}${a.detail ? ` - ${a.detail}` : ""}`,
-    ),
-    "",
-    "Nota juridica: acest document poarta o semnatura electronica simpla",
-    "in sensul art. 3 pct. 10 eIDAS si art. 2 alin. (2) lit. b) din Legea 214/2024.",
-    "Produce efecte juridice si poate fi folosita ca mijloc de proba (art. 3 alin. (1)).",
-    "",
-    "Integritate si verificare offline:",
-    "  - PDF-ul poarta un sigiliu electronic PAdES (ETSI.CAdES.detached, SHA-256)",
-    "    aplicat de Votum; orice modificare ulterioara invalideaza sigiliul.",
-    `  - Dovezile complete sunt incorporate ca fisier atasat: ${EVIDENCE_FILE_NAME}`,
-    "    (semnatari, consimtamant, IP/UA, jurnal de audit cu hash-uri inlantuite).",
-    "  - Verificare fara internet: Adobe Reader (panoul Semnaturi), pagina /verify",
-    "    sau `node scripts/votum-verify.ts document.pdf --trust votum-root.pem`.",
-  ].map(pdfSafe);
-
-  let y = height - 120;
-  for (const line of meta) {
-    cert.drawText(line.slice(0, 95), {
-      x: 48,
-      y,
-      size: 9,
+    const raw = fonts.safe(f.text ?? "").replace(/\n/g, " ").trim();
+    if (!raw) return;
+    const isSignature = f.type === "signature" || f.type === "initials";
+    const font = isSignature ? fonts.bold : fonts.regular;
+    const { text, size } = fitText(font, raw, w - 4, Math.min(isSignature ? 22 : 11, h * (isSignature ? 0.62 : 0.7)));
+    page.drawText(text, {
+      x: x + 2,
+      y: y + (h - size) / 2 + size * 0.22,
+      size,
       font,
-      color: rgb(0.1, 0.12, 0.16),
+      color: isSignature ? ink : rgb(0.08, 0.09, 0.12),
     });
-    y -= 14;
+  });
+}
+
+function drawWatermarkAndStamp(page: PDFPage, fonts: Fonts, envelopeId: string, testMode: boolean) {
+  drawInVisualSpace(page, (pw, ph) => {
+    const stamp = `DeAcord · ${envelopeId}`;
+    page.drawText(stamp, { x: 10, y: 8, size: 6, font: fonts.regular, color: rgb(0.55, 0.58, 0.63) });
+    if (testMode) {
+      const size = Math.min(pw, ph) * 0.28;
+      const tw = fonts.bold.widthOfTextAtSize("TEST", size);
+      const rad = Math.PI / 4;
+      page.drawText("TEST", {
+        x: pw / 2 - (tw / 2) * Math.cos(rad) + (size / 3) * Math.sin(rad),
+        y: ph / 2 - (tw / 2) * Math.sin(rad) - (size / 3) * Math.cos(rad),
+        size,
+        font: fonts.bold,
+        color: rgb(0.85, 0.1, 0.1),
+        opacity: 0.16,
+        rotate: degrees(45),
+      });
+    }
+  });
+}
+
+export async function sealEnvelopePdf(input: SealInput): Promise<SealResult> {
+  const { evidence } = input;
+  const sealedAt = new Date(evidence.sealedAt);
+  const pdf = await PDFDocument.create();
+  const fonts = await embedFonts(pdf);
+
+  // 1) unim documentele
+  const pagesByDoc = new Map<string, PDFPage[]>();
+  for (const doc of input.documents) {
+    const src = await PDFDocument.load(doc.buffer, { updateMetadata: false });
+    const copied = await pdf.copyPages(src, src.getPageIndices());
+    const added = copied.map((p) => pdf.addPage(p));
+    pagesByDoc.set(doc.id, added);
+  }
+  const documentPages = pdf.getPageCount();
+
+  // 2) câmpurile completate
+  for (const field of input.fields) {
+    const page = pagesByDoc.get(field.documentId)?.[field.page - 1];
+    if (!page) continue;
+    await renderField(pdf, page, fonts, field);
   }
 
-  cert.drawText("VOTUM SEALED", {
-    x: width - 180,
-    y: 48,
-    size: 12,
-    font: fontBold,
-    color: rgb(0.89, 0.23, 0.18),
+  // 3) identificatorul plicului pe fiecare pagină + filigran TEST
+  for (const pages of pagesByDoc.values()) {
+    for (const page of pages) drawWatermarkAndStamp(page, fonts, evidence.envelopeId, evidence.testMode);
+  }
+
+  // 4) certificatul de finalizare
+  await appendCertificate({
+    pdf,
+    fonts,
+    evidence,
+    signatureImages: input.signatureImages,
+    documentPages,
   });
 
-  // Dovezile intră în PDF *înainte* de semnare => sunt acoperite de sigiliu.
-  await pdf.attach(
-    Buffer.from(JSON.stringify(input.evidence, null, 2), "utf8"),
-    EVIDENCE_FILE_NAME,
-    {
-      mimeType: "application/json",
-      description: "Dovezi de semnare Votum (audit, consimtamant, hash-uri)",
-      creationDate: input.sealedAt,
-      modificationDate: input.sealedAt,
+  // 5) dovezi + anexe încorporate *înainte* de sigilare => acoperite de sigiliu
+  await pdf.attach(Buffer.from(JSON.stringify(evidence, null, 2), "utf8"), EVIDENCE_FILE_NAME, {
+    mimeType: "application/json",
+    description: "Dovezi de semnare DeAcord (documente, semnatari, OTP, audit înlănțuit)",
+    creationDate: sealedAt,
+    modificationDate: sealedAt,
+    afRelationship: AFRelationship.Supplement,
+  });
+  for (const a of input.attachments) {
+    await pdf.attach(a.buffer, a.embeddedAs, {
+      mimeType: a.mimeType,
+      description: a.description,
+      creationDate: sealedAt,
+      modificationDate: sealedAt,
       afRelationship: AFRelationship.Supplement,
-    },
-  );
-  pdf.setProducer("Votum");
-  pdf.setModificationDate(input.sealedAt);
+    });
+  }
 
+  pdf.setTitle(fonts.safe(evidence.title).replace(/\n/g, " "), { showInWindowTitleBar: true });
+  pdf.setSubject(`Plic DeAcord ${evidence.envelopeId}`);
+  pdf.setProducer("DeAcord");
+  pdf.setCreator("DeAcord");
+  pdf.setCreationDate(sealedAt);
+  pdf.setModificationDate(sealedAt);
+  pdf.setLanguage("ro-RO");
+
+  // 6) sigiliul PAdES
   const identity = getSealIdentity();
   pdflibAddPlaceholder({
     pdfDoc: pdf,
-    reason: `Sigiliu Votum - envelope ${input.envelopeId}`,
-    contactInfo: "verify@votum.app",
-    name: "Votum Electronic Seal",
+    reason: `Sigiliu DeAcord — plic ${evidence.envelopeId}`,
+    contactInfo: "verificare@deacord.eu",
+    name: SEAL_NAME,
     location: "RO",
-    signingTime: input.sealedAt,
-    signatureLength: 16384, // loc și pentru timestamp RFC 3161 (PAdES B-T)
+    signingTime: sealedAt,
+    signatureLength: 20000, // loc și pentru marca temporală RFC 3161 (PAdES B-T)
     subFilter: SUBFILTER_ETSI_CADES_DETACHED,
-    appName: "Votum",
+    appName: "DeAcord",
   });
+  const pageCount = pdf.getPageCount();
   const unsigned = Buffer.from(await pdf.save({ useObjectStreams: false }));
-  const sealed = await new SignPdf().sign(unsigned, new VotumSealSigner(identity));
-
-  fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
-  fs.writeFileSync(input.outputPath, sealed);
-  return {
-    sealedHash: sha256(sealed),
-    bytes: sealed,
-  };
+  const signer = new DeacordSealSigner(identity);
+  const sealed = await new SignPdf().sign(unsigned, signer);
+  return { bytes: sealed, sha256: sha256(sealed), pageCount, documentPages, timestamp: signer.timestamp };
 }

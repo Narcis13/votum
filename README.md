@@ -1,33 +1,30 @@
-# Votum
+# DeAcord
 
-Semnătură electronică simplă (SES) — SaaS API-first pentru oameni și agenți AI.
+Semnătură electronică simplă și avansată pentru firmele din România: documente trimise la semnat pe email, SMS sau WhatsApp, semnare fără cont, PDF final cu sigiliu PAdES, certificat de audit și dovezi verificabile offline. API REST pentru integrări și agenți AI.
 
-Conform **eIDAS (UE) 910/2014** și **Legii 214/2024** (România): SES cu consimțământ, dovezi (IP, UA, timestamp), hash SHA-256 și jurnal de audit înlănțuit.
+Cadru: Regulamentul (UE) nr. 910/2014 (eIDAS) și Legea nr. 214/2024. DeAcord nu oferă semnătură calificată (QES).
 
 ## Documentație
 
 | Resursă | Unde |
 | --- | --- |
-| Index docs | [`docs/README.md`](./docs/README.md) · UI `/docs` |
-| **Verificare offline** | [`docs/VERIFICARE-OFFLINE.md`](./docs/VERIFICARE-OFFLINE.md) · UI `/verify` · `npm run verify` |
-| **Ghid semnare & verificare** | [`docs/GHID-SEMNARE.md`](./docs/GHID-SEMNARE.md) · UI `/docs/ghid-semnare` |
+| Index | [`docs/README.md`](./docs/README.md) · `/docs` |
+| Ghid de semnare și verificare | [`docs/GHID-SEMNARE.md`](./docs/GHID-SEMNARE.md) · `/docs/ghid-semnare` |
+| Verificare offline | [`docs/VERIFICARE-OFFLINE.md`](./docs/VERIFICARE-OFFLINE.md) · `/verify` · `npm run verify` |
+| API | [`docs/API.md`](./docs/API.md) · `/docs/api` · `/api/v1/openapi.json` |
 | Arhitectură | [`docs/ARHITECTURA.md`](./docs/ARHITECTURA.md) |
-| API | [`docs/API.md`](./docs/API.md) · UI `/docs/api` |
-| OpenAPI | `/api/v1/openapi.json` |
-| Agent card | `/.well-known/agent.json` |
+| Agenți AI | `/.well-known/agent.json` · `/llms.txt` |
 
 ## Stack
 
-- Next.js 16 (App Router) + TypeScript + Tailwind
+- Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4
 - SQLite (better-sqlite3) + Drizzle
-- pdf-lib pentru sigilare / certificat de semnare
-- Sigiliu PAdES (ETSI.CAdES.detached) + dovezi JSON încorporate → verificare offline
-- OpenAPI + `/.well-known/agent.json` + `llms.txt`
+- pdf-lib + node-forge: sigiliu PAdES (ETSI.CAdES.detached) și dovezi JSON încorporate în PDF
+- Deploy: `Dockerfile` + `deploy/` (Docker Compose, Caddy)
 
-## Quick start
+## Pornire rapidă
 
 ```bash
-cd ~/newme/votum
 npm install
 npm run sample-pdf
 npm run dev
@@ -35,25 +32,31 @@ npm run dev
 
 Deschide [http://localhost:3000](http://localhost:3000).
 
-### Demo
+### Cont demo (doar în afara producției)
 
-- Email: `demo@votum.app`
+- Email: `demo@deacord.eu`
 - Parolă: `demo1234`
-- API key: `votum_live_demo_key_for_agents_000000000001`
+- Cheie API de test: `deacord_test_demo_key_for_agents_0000000000000001`
 
 ## Verificare offline
 
 ```bash
-npm run verify -- sealed.pdf --trust data/keys/dev-root-ca.pem --original original.pdf
+npm run verify -- document-semnat.pdf --trust data/keys/dev-root-ca.pem --original original.pdf
 ```
 
-Sau deschide `/verify` (rulează în browser, fără upload) ori PDF-ul în Adobe Reader.
+Sau deschide `/verify` (rulează în browser, fără upload) ori PDF-ul în Adobe Acrobat Reader.
 
 ## API (exemplu)
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/envelopes \
-  -H "Authorization: Bearer votum_live_demo_key_for_agents_000000000001" \
-  -H "Content-Type: application/json" \
-  -d "{\"title\":\"NDA\",\"fileName\":\"nda.pdf\",\"fileBase64\":\"$(base64 -i public/sample-contract.pdf | tr -d '\n')\",\"signers\":[{\"name\":\"Ana\",\"email\":\"ana@acme.ro\"}],\"send\":true}"
+curl -s http://localhost:3000/api/v1/envelopes \
+  -H "Authorization: Bearer deacord_test_demo_key_for_agents_0000000000000001" \
+  -F files=@public/sample-contract.pdf \
+  -F title="Contract demo" \
+  -F 'signers=[{"name":"Ana Ionescu","email":"ana@exemplu.ro"}]' \
+  -F send=true
 ```
+
+## Site public
+
+Paginile de marketing sunt în `src/app/(marketing)/`, componentele în `src/components/marketing/`. Datele firmei (denumire, CUI, adresă, sub-împuterniciți) se completează în `src/lib/company.ts`; valorile `[DE COMPLETAT]` apar vizibil pe site până sunt înlocuite. Prețurile vin din `src/lib/plans.ts`.

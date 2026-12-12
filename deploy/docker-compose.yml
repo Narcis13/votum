@@ -1,0 +1,40 @@
+# DeAcord pe un singur VPS: aplicația + Caddy (HTTPS automat prin Let's Encrypt).
+#   cp .env.example .env   # completează valorile
+#   docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
+name: deacord
+
+services:
+  app:
+    build:
+      context: ..
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://deacord.eu}
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DEACORD_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://deacord.eu}
+    volumes:
+      - deacord-data:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-deacord.eu}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  deacord-data:
+  caddy-data:
+  caddy-config:

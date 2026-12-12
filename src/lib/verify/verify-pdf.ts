@@ -1,17 +1,18 @@
 /**
- * Verificator offline pentru PDF-uri sigilate de Votum.
+ * Verificator offline pentru PDF-uri sigilate de DeAcord.
  *
- * Rulează identic în browser (pagina /verify), în Node (scripts/votum-verify.ts)
+ * Rulează identic în browser (pagina /verify), în Node (scripts/deacord-verify.ts)
  * și pe server (/api/v1/verify). Nu face niciun apel de rețea: are nevoie doar
  * de PDF și de ancora de încredere (certificatul root, PEM).
  *
- * Fișierul e intenționat autonom (fără importuri relative), ca să poată fi
- * rulat direct cu `node` (type stripping) din CLI.
+ * Fișierul e intenționat autonom (fără importuri relative, fără API-uri Node),
+ * ca să poată fi rulat direct cu `node` (type stripping) din CLI și în browser.
  */
 import forge from "node-forge";
 import { PDFDocument, PDFDict, PDFArray, PDFName, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 
-export const EVIDENCE_FILE_NAME = "votum-evidence.json";
+export const EVIDENCE_FILE_NAME = "deacord-evidence.json";
+export const EVIDENCE_FORMAT = "deacord-evidence/1";
 
 export type EvidenceAuditEvent = {
   event: string;
@@ -23,22 +24,80 @@ export type EvidenceAuditEvent = {
   prevHash: string | null;
 };
 
+export type EvidenceDocument = {
+  id: string;
+  index: number;
+  fileName: string;
+  sha256: string;
+  pages: number;
+  /** Prima pagină a documentului în PDF-ul sigilat (de la 1). */
+  firstPage: number;
+  sizeBytes: number;
+};
+
+export type EvidenceSigner = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  role: "signer" | "cc";
+  order: number;
+  channel: string;
+  status: string;
+  notifiedAt: string | null;
+  viewedAt: string | null;
+  signedAt: string | null;
+  /** drawn | typed | uploaded */
+  method: string | null;
+  typedName: string | null;
+  /** SHA-256 al imaginii semnăturii (dacă e desenată / încărcată). */
+  signatureImageSha256: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  consentText: string | null;
+  otp: null | {
+    channel: string;
+    /** Destinația mascată, ex. +40 7•• ••• 456 */
+    destination: string;
+    verifiedAt: string;
+  };
+  declinedAt: string | null;
+  declineReason: string | null;
+};
+
 export type Evidence = {
-  format: "votum-evidence/1";
+  format: typeof EVIDENCE_FORMAT;
   envelopeId: string;
   title: string;
-  fileName: string;
-  documentHash: string;
+  testMode: boolean;
+  signatureLevel: "simple" | "advanced";
+  signingOrder: "parallel" | "sequential";
+  sender: { name: string; email: string; organization: string };
+  createdAt: string;
+  sentAt: string | null;
   sealedAt: string;
-  signers: Array<{
+  documents: EvidenceDocument[];
+  signers: EvidenceSigner[];
+  fields: Array<{
     id: string;
-    name: string;
-    email: string;
-    signedAt: string | null;
-    method: string | null;
-    ip: string | null;
-    userAgent: string | null;
-    consentText: string | null;
+    documentId: string;
+    signerId: string;
+    type: string;
+    page: number;
+    label: string | null;
+    /** Valoarea pentru text / nume / dată / bifă; null pentru imagini. */
+    value: string | null;
+  }>;
+  attachments: Array<{
+    id: string;
+    signerId: string;
+    fieldId: string | null;
+    fileName: string;
+    /** Numele fișierului încorporat în PDF. */
+    embeddedAs: string;
+    mimeType: string;
+    sha256: string;
+    sizeBytes: number;
   }>;
   audit: EvidenceAuditEvent[];
 };
@@ -50,6 +109,7 @@ export type SignatureReport = {
   issuerSubject: string;
   subFilter: string | null;
   signingTime: string | null;
+  timestamp: null | { genTime: string | null; tsa: string | null; check: Check };
   checks: {
     integrity: Check;
     signature: Check;
@@ -72,6 +132,7 @@ export type VerificationReport = {
 
 const OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.4";
 const OID_SIGNING_CERT_V2 = "1.2.840.113549.1.9.16.2.47";
+const OID_TIMESTAMP_TOKEN = "1.2.840.113549.1.9.16.2.14";
 const OID_SHA256 = "2.16.840.1.101.3.4.2.1";
 
 // ---------------------------------------------------------------- utilitare
@@ -86,11 +147,11 @@ const binToHex = (bin: string) => forge.util.bytesToHex(bin);
 const asn1 = forge.asn1;
 const children = (n: forge.asn1.Asn1) => n.value as forge.asn1.Asn1[];
 const oidOf = (n: forge.asn1.Asn1) => asn1.derToOid(n.value as string);
+// (tipurile @types/node-forge sunt mai vechi decât API-ul cu opțiuni)
+const fromDer = asn1.fromDer as unknown as (bytes: string, opts: { parseAllBytes: boolean }) => forge.asn1.Asn1;
 
 function subjectString(name: forge.pki.Certificate["subject"]) {
-  return name.attributes
-    .map((a) => `${a.shortName ?? a.name}=${a.value}`)
-    .join(", ");
+  return name.attributes.map((a) => `${a.shortName ?? a.name}=${a.value}`).join(", ");
 }
 
 /** Data PDF „D:YYYYMMDDHHmmSS+HH'mm'” -> ISO. */
@@ -100,6 +161,14 @@ function parsePdfDate(raw: string): string | null {
   const [, y, mo = "01", d = "01", h = "00", mi = "00", s = "00", tz, th = "00", tm = "00"] = m;
   const offset = !tz || tz === "Z" ? "Z" : `${tz}${th}:${tm}`;
   const date = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}${offset}`);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/** GeneralizedTime „YYYYMMDDHHmmSS[.fff]Z” -> ISO. */
+function parseGeneralizedTime(raw: string): string | null {
+  const m = raw.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\.\d+)?Z$/);
+  if (!m) return null;
+  const date = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] ?? ""}Z`);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
@@ -120,7 +189,6 @@ function findSignatures(pdf: Uint8Array): RawSignature[] {
     // /Contents <hex> ocupă exact intervalul [br[1], br[2]) din fișier.
     const hex = text.slice(br[1] + 1, br[2] - 1).replace(/[^0-9a-fA-F]/g, "");
     if (!hex) continue;
-    // Dicționarul de semnătură: textul din jurul ByteRange până la `>>`.
     const dictStart = text.lastIndexOf("<<", m.index);
     const dictEnd = text.indexOf(">>", Math.max(m.index, br[2]));
     out.push({
@@ -130,6 +198,62 @@ function findSignatures(pdf: Uint8Array): RawSignature[] {
     });
   }
   return out;
+}
+
+/** Citește marca temporală RFC 3161 (dacă există) și verifică amprenta ei. */
+async function inspectTimestamp(
+  unsignedAttrs: forge.asn1.Asn1 | undefined,
+  signatureBin: string,
+): Promise<SignatureReport["timestamp"]> {
+  if (!unsignedAttrs) return null;
+  const attr = children(unsignedAttrs).find((at) => oidOf(children(at)[0]) === OID_TIMESTAMP_TOKEN);
+  if (!attr) return null;
+  const label = "Marcă temporală RFC 3161 legată de sigiliu";
+  try {
+    const token = children(children(attr)[1])[0]; // ContentInfo
+    const sd = children(children(token)[1])[0]; // SignedData
+    const encap = children(sd)[2]; // EncapsulatedContentInfo
+    const eContent = children(children(encap)[1])[0]; // [0] EXPLICIT OCTET STRING
+    const tstInfoDer =
+      typeof eContent.value === "string"
+        ? eContent.value
+        : children(eContent)
+            .map((c) => c.value as string)
+            .join("");
+    const tst = children(fromDer(tstInfoDer, { parseAllBytes: false }));
+    const imprint = children(tst[2]);
+    const hashAlg = oidOf(children(imprint[0])[0]);
+    const hashed = binToHex(imprint[1].value as string);
+    const genTimeNode = tst.find((n) => n.type === asn1.Type.GENERALIZEDTIME);
+    const genTime = genTimeNode ? parseGeneralizedTime(genTimeNode.value as string) : null;
+    const certNode = children(sd).find((n) => n.tagClass === asn1.Class.CONTEXT_SPECIFIC && n.type === 0);
+    let tsa: string | null = null;
+    try {
+      const tsaCert = certNode ? forge.pki.certificateFromAsn1(children(certNode)[0]) : null;
+      tsa = tsaCert ? subjectString(tsaCert.subject) : null;
+    } catch {
+      tsa = null;
+    }
+    const expected = forge.md.sha256.create().update(signatureBin).digest().toHex();
+    const ok = hashAlg === OID_SHA256 && hashed === expected;
+    return {
+      genTime,
+      tsa,
+      check: {
+        ok,
+        label,
+        detail: ok
+          ? `${genTime ?? "oră necunoscută"}${tsa ? ` · ${tsa}` : ""} · semnătura TSA nu e verificată offline`
+          : "Amprenta mărcii temporale nu corespunde sigiliului",
+      },
+    };
+  } catch (e) {
+    return {
+      genTime: null,
+      tsa: null,
+      check: { ok: false, label, detail: e instanceof Error ? e.message : "Token TSA ilizibil" },
+    };
+  }
 }
 
 async function verifySignature(
@@ -147,34 +271,23 @@ async function verifySignature(
   const signingTime = mRaw ? parsePdfDate(mRaw) : null;
 
   // Padding-ul cu zerouri de după CMS e ignorat de parseAllBytes:false.
-  // (tipurile @types/node-forge sunt mai vechi decât API-ul cu opțiuni)
-  const fromDer = asn1.fromDer as unknown as (
-    bytes: string,
-    opts: { parseAllBytes: boolean },
-  ) => forge.asn1.Asn1;
   const contentInfo = fromDer(raw.cmsBinary, { parseAllBytes: false });
   const signedData = children(children(contentInfo)[1])[0];
   const sdParts = children(signedData);
-  const certNode = sdParts.find(
-    (n) => n.tagClass === asn1.Class.CONTEXT_SPECIFIC && n.type === 0,
-  );
-  const certs = certNode
-    ? children(certNode).map((n) => forge.pki.certificateFromAsn1(n))
-    : [];
+  const certNode = sdParts.find((n) => n.tagClass === asn1.Class.CONTEXT_SPECIFIC && n.type === 0);
+  const certs = certNode ? children(certNode).map((n) => forge.pki.certificateFromAsn1(n)) : [];
   const signerInfo = children(sdParts[sdParts.length - 1])[0];
   const siParts = children(signerInfo);
-  const signedAttrs = siParts.find(
-    (n) => n.tagClass === asn1.Class.CONTEXT_SPECIFIC && n.type === 0,
-  );
+  const signedAttrs = siParts.find((n) => n.tagClass === asn1.Class.CONTEXT_SPECIFIC && n.type === 0);
+  const unsignedAttrs = siParts.find((n) => n.tagClass === asn1.Class.CONTEXT_SPECIFIC && n.type === 1);
   const signatureBin = siParts.find(
     (n) => n.tagClass === asn1.Class.UNIVERSAL && n.type === asn1.Type.OCTETSTRING,
   )?.value as string | undefined;
 
-  // Certificatul semnatarului: cel identificat de issuerAndSerialNumber.
+  // Certificatul sigiliului: cel identificat de issuerAndSerialNumber.
   const sid = children(siParts[1]);
   const sidSerial = binToHex(sid[1].value as string).replace(/^0+/, "");
-  const leaf =
-    certs.find((cert) => cert.serialNumber.replace(/^0+/, "") === sidSerial) ?? certs[0];
+  const leaf = certs.find((cert) => cert.serialNumber.replace(/^0+/, "") === sidSerial) ?? certs[0];
 
   const fail = (label: string, detail?: string): Check => ({ ok: false, label, detail });
   const report: SignatureReport = {
@@ -182,12 +295,13 @@ async function verifySignature(
     issuerSubject: leaf ? subjectString(leaf.issuer) : "necunoscut",
     subFilter,
     signingTime,
+    timestamp: null,
     checks: {
-      integrity: fail("Integritatea conținutului semnat"),
-      signature: fail("Semnătura criptografică"),
+      integrity: fail("Integritatea conținutului sigilat"),
+      signature: fail("Semnătura criptografică a sigiliului"),
       signingCertificate: fail("Legătura cu certificatul (ESS signing-certificate-v2)"),
-      coversWholeFile: fail("Semnătura acoperă tot fișierul"),
-      trustedChain: fail("Lanț de încredere până la ancora Votum"),
+      coversWholeFile: fail("Sigiliul acoperă tot fișierul"),
+      trustedChain: fail("Lanț de încredere până la ancora DeAcord"),
     },
   };
 
@@ -198,31 +312,26 @@ async function verifySignature(
 
   // 1) messageDigest == SHA-256(intervalele din ByteRange)
   const attrs = children(signedAttrs);
-  const attrValue = (type: string) =>
-    attrs.find((at) => oidOf(children(at)[0]) === type);
+  const attrValue = (type: string) => attrs.find((at) => oidOf(children(at)[0]) === type);
   const mdAttr = attrValue(OID_MESSAGE_DIGEST);
   const declared = mdAttr ? binToHex(children(children(mdAttr)[1])[0].value as string) : "";
   const actual = await sha256Hex(signed);
   report.checks.integrity = {
     ok: declared === actual,
     label: report.checks.integrity.label,
-    detail:
-      declared === actual
-        ? `SHA-256 ${actual}`
-        : "Documentul a fost modificat după aplicarea sigiliului",
+    detail: declared === actual ? `SHA-256 ${actual}` : "Documentul a fost modificat după aplicarea sigiliului",
   };
 
   // 2) semnătura RSA peste atributele semnate (re-encodate ca SET)
   try {
-    const attrsDer = asn1
-      .toDer(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, attrs))
-      .getBytes();
+    const attrsDer = asn1.toDer(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, attrs)).getBytes();
     const md = forge.md.sha256.create().update(attrsDer);
-    const ok = (leaf.publicKey as forge.pki.rsa.PublicKey).verify(
-      md.digest().getBytes(),
-      signatureBin,
-    );
-    report.checks.signature = { ok, label: report.checks.signature.label, detail: ok ? "RSA / SHA-256" : "Semnătură invalidă" };
+    const ok = (leaf.publicKey as forge.pki.rsa.PublicKey).verify(md.digest().getBytes(), signatureBin);
+    report.checks.signature = {
+      ok,
+      label: report.checks.signature.label,
+      detail: ok ? "RSA / SHA-256" : "Semnătură invalidă",
+    };
   } catch (e) {
     report.checks.signature.detail = e instanceof Error ? e.message : "Eroare la verificare";
   }
@@ -241,23 +350,19 @@ async function verifySignature(
     const certDer = asn1.toDer(forge.pki.certificateToAsn1(leaf)).getBytes();
     const ok =
       hashAlg === OID_SHA256 &&
-      binToHex(certHashNode.value as string) ===
-        forge.md.sha256.create().update(certDer).digest().toHex();
+      binToHex(certHashNode.value as string) === forge.md.sha256.create().update(certDer).digest().toHex();
     report.checks.signingCertificate = { ok, label: report.checks.signingCertificate.label };
   } else {
     report.checks.signingCertificate.detail = "Atribut lipsă (nu e PAdES baseline)";
   }
 
-  // 4) nimic adăugat după semnătură (fără actualizări incrementale)
+  // 4) nimic adăugat după sigiliu (fără actualizări incrementale)
   const end = c + d;
   const trailing = new TextDecoder("latin1").decode(pdf.subarray(end)).trim();
   report.checks.coversWholeFile = {
     ok: a === 0 && trailing.length === 0,
     label: report.checks.coversWholeFile.label,
-    detail:
-      trailing.length === 0
-        ? undefined
-        : `${pdf.length - end} octeți adăugați după sigilare`,
+    detail: trailing.length === 0 ? undefined : `${pdf.length - end} octeți adăugați după sigilare`,
   };
 
   // 5) lanț de certificate până la ancora de încredere
@@ -272,43 +377,57 @@ async function verifySignature(
     report.checks.trustedChain.detail = err.message ?? err.error ?? "Lanț neverificabil";
   }
 
+  // 6) marca temporală (opțională)
+  report.timestamp = await inspectTimestamp(unsignedAttrs, signatureBin);
+
   return report;
 }
 
 // ------------------------------------------------------- dovezi încorporate
 
-async function extractEvidence(pdf: Uint8Array): Promise<Evidence | null> {
+/** Toate fișierele încorporate (EmbeddedFiles) din PDF, după nume. */
+export async function listEmbeddedFiles(pdf: Uint8Array): Promise<Array<{ name: string; bytes: Uint8Array }>> {
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, ignoreEncryption: true });
   const names = doc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
   const embedded = names?.lookupMaybe(PDFName.of("EmbeddedFiles"), PDFDict);
-  const list = embedded?.lookupMaybe(PDFName.of("Names"), PDFArray);
-  if (!list) return null;
-  for (let i = 0; i + 1 < list.size(); i += 2) {
-    const spec = list.lookup(i + 1, PDFDict);
-    const fileName = spec.lookup(PDFName.of("UF")) ?? spec.lookup(PDFName.of("F"));
-    const nameText = fileName && "decodeText" in fileName ? (fileName as unknown as { decodeText(): string }).decodeText() : "";
-    if (nameText !== EVIDENCE_FILE_NAME) continue;
-    const stream = spec.lookup(PDFName.of("EF"), PDFDict).lookup(PDFName.of("F"));
-    if (!(stream instanceof PDFRawStream)) return null;
-    const bytes = decodePDFRawStream(stream).decode();
-    return JSON.parse(new TextDecoder().decode(bytes)) as Evidence;
-  }
-  return null;
+  const out: Array<{ name: string; bytes: Uint8Array }> = [];
+  const visit = (node: PDFDict | undefined) => {
+    if (!node) return;
+    const list = node.lookupMaybe(PDFName.of("Names"), PDFArray);
+    if (list) {
+      for (let i = 0; i + 1 < list.size(); i += 2) {
+        const spec = list.lookup(i + 1, PDFDict);
+        const fileName = spec.lookup(PDFName.of("UF")) ?? spec.lookup(PDFName.of("F"));
+        const name =
+          fileName && "decodeText" in fileName
+            ? (fileName as unknown as { decodeText(): string }).decodeText()
+            : "";
+        const stream = spec.lookupMaybe(PDFName.of("EF"), PDFDict)?.lookup(PDFName.of("F"));
+        if (stream instanceof PDFRawStream) out.push({ name, bytes: decodePDFRawStream(stream).decode() });
+      }
+    }
+    const kids = node.lookupMaybe(PDFName.of("Kids"), PDFArray);
+    if (kids) for (let i = 0; i < kids.size(); i++) visit(kids.lookup(i, PDFDict));
+  };
+  visit(embedded);
+  return out;
+}
+
+async function extractEvidence(pdf: Uint8Array): Promise<Evidence | null> {
+  const files = await listEmbeddedFiles(pdf);
+  const file = files.find((f) => f.name === EVIDENCE_FILE_NAME);
+  if (!file) return null;
+  const data = JSON.parse(new TextDecoder().decode(file.bytes)) as Evidence;
+  return data.format === EVIDENCE_FORMAT ? data : null;
 }
 
 /** Aceeași formulă ca src/lib/crypto.ts#chainHash + src/lib/audit.ts. */
-async function verifyAuditChain(audit: EvidenceAuditEvent[]): Promise<Check> {
+export async function verifyAuditChain(audit: EvidenceAuditEvent[]): Promise<Check> {
   const label = "Jurnal de audit înlănțuit (hash chain)";
   let prev: string | null = null;
   for (let i = 0; i < audit.length; i++) {
     const e = audit[i];
-    const payload = JSON.stringify({
-      event: e.event,
-      detail: e.detail,
-      signerId: e.signerId,
-      ip: e.ip,
-      at: e.at,
-    });
+    const payload = JSON.stringify({ event: e.event, detail: e.detail, signerId: e.signerId, ip: e.ip, at: e.at });
     const expected = await sha256Hex(`${prev ?? "genesis"}|${payload}`);
     if (e.prevHash !== prev || e.hash !== expected) {
       return { ok: false, label, detail: `Ruptură la evenimentul #${i + 1} (${e.event})` };
@@ -327,9 +446,7 @@ export async function verifyPdf(
   const fileSha256 = await sha256Hex(pdf);
   const caStore = forge.pki.createCaStore(
     opts.trustAnchorsPem.flatMap((pem) =>
-      pem
-        .split(/(?=-----BEGIN CERTIFICATE-----)/)
-        .filter((p) => p.includes("BEGIN CERTIFICATE")),
+      pem.split(/(?=-----BEGIN CERTIFICATE-----)/).filter((p) => p.includes("BEGIN CERTIFICATE")),
     ),
   );
 
@@ -344,11 +461,16 @@ export async function verifyPdf(
         issuerSubject: "necunoscut",
         subFilter: null,
         signingTime: null,
+        timestamp: null,
         checks: {
-          integrity: { ok: false, label: "Integritatea conținutului semnat" },
-          signature: { ok: false, label: "Semnătura criptografică", detail: e instanceof Error ? e.message : String(e) },
+          integrity: { ok: false, label: "Integritatea conținutului sigilat" },
+          signature: {
+            ok: false,
+            label: "Semnătura criptografică a sigiliului",
+            detail: e instanceof Error ? e.message : String(e),
+          },
           signingCertificate: { ok: false, label: "Legătura cu certificatul" },
-          coversWholeFile: { ok: false, label: "Semnătura acoperă tot fișierul" },
+          coversWholeFile: { ok: false, label: "Sigiliul acoperă tot fișierul" },
           trustedChain: { ok: false, label: "Lanț de încredere" },
         },
       });
@@ -364,10 +486,11 @@ export async function verifyPdf(
       };
       if (opts.originalPdf) {
         const h = await sha256Hex(opts.originalPdf);
+        const match = data.documents.find((doc) => doc.sha256 === h);
         checks.originalDocument = {
-          ok: h === data.documentHash,
-          label: "PDF-ul original corespunde celui trimis la semnat",
-          detail: h === data.documentHash ? undefined : `SHA-256 ${h} ≠ ${data.documentHash}`,
+          ok: Boolean(match),
+          label: "Fișierul original corespunde unuia dintre documentele trimise la semnat",
+          detail: match ? `${match.fileName} (documentul ${match.index + 1})` : `SHA-256 ${h} nu apare în dovezi`,
         };
       }
       evidence = { data, checks };
@@ -391,11 +514,11 @@ export async function verifyPdf(
       s.checks.integrity.ok &&
       s.checks.signature.ok &&
       s.checks.signingCertificate.ok &&
-      s.checks.coversWholeFile.ok,
+      s.checks.coversWholeFile.ok &&
+      (s.timestamp ? s.timestamp.check.ok : true),
   );
   const evidenceOk =
-    !evidence ||
-    (evidence.checks.auditChain.ok && evidence.checks.originalDocument?.ok !== false);
+    !evidence || (evidence.checks.auditChain.ok && evidence.checks.originalDocument?.ok !== false);
   const trusted = signatures.every((s) => s.checks.trustedChain.ok);
 
   if (!cryptoOk || !evidenceOk) {
@@ -410,7 +533,7 @@ export async function verifyPdf(
   return {
     verdict: trusted ? "valid" : "valid_untrusted",
     summary: trusted
-      ? "Document intact, sigilat de Votum. Nicio modificare după semnare."
+      ? "Document intact, sigilat de DeAcord. Nicio modificare după semnare."
       : "Document intact, dar sigiliul nu provine dintr-o ancoră de încredere cunoscută.",
     fileSha256,
     signatures,

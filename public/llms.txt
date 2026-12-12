@@ -1,34 +1,50 @@
-# Votum
+# DeAcord
 
-> Semnătură electronică simplă (SES) pentru România și UE. API-first, agent-ready.
+> Semnătură electronică pentru firmele din România. Plicuri cu unul sau mai mulți semnatari, șabloane cu roluri, trimitere în masă din CSV, sigiliu PAdES, jurnal de audit înlănțuit și verificare offline. API REST + webhook-uri, gata pentru agenți AI.
 
-## Product
-Votum lets a sender upload a PDF, place signature fields, invite signers via magic links, and receive a sealed PDF with a hash-chained audit trail.
+## Produs
+Expeditorul încarcă documente (PDF, imagini, Word/Excel), plasează câmpuri (semnătură, inițiale, dată, nume, text, bifă, ștampilă, atașament) și trimite linkuri de semnare prin email, SMS, WhatsApp sau link direct. Semnatarii nu au nevoie de cont. La final, PDF-ul este sigilat (PAdES) și primește pagina de audit.
 
-## Legal
-- eIDAS (EU) 910/2014 — simple electronic signature
-- Romanian Law 214/2024 — effects of SES / AES / QES
-- This product implements SES with consent, identity claims, timestamps, IP/UA capture, SHA-256 integrity, and audit chaining.
+## Cadru legal
+- Regulamentul (UE) nr. 910/2014 (eIDAS) și Legea nr. 214/2024.
+- Semnătură electronică simplă și avansată (confirmare OTP prin SMS/WhatsApp/email). Nu oferim semnătură calificată (QES).
+- Dovezi: consimțământ, identitate declarată, marcaje de timp, IP/User-Agent, SHA-256 pentru fiecare document, jurnal înlănțuit.
 
-## Docs
-- Hub: /docs
-- Signing + verification guide: /docs/ghid-semnare
-- API docs: /docs/api
-- Markdown: docs/GHID-SEMNARE.md, docs/ARHITECTURA.md, docs/API.md
+## Documentație
+- Ghid API: /docs/api (Markdown: docs/API.md)
+- OpenAPI 3.1: /api/v1/openapi.json
+- Card pentru agenți: /.well-known/agent.json
+- Ghid semnare și verificare: /docs/ghid-semnare
 
-## For agents
-- OpenAPI: /api/v1/openapi.json
-- Agent card: /.well-known/agent.json
-- Auth: Authorization: Bearer votum_live_…
-- Demo key: votum_live_demo_key_for_agents_000000000001
-- Demo user: demo@votum.app / demo1234
+## Autentificare
+- Authorization: Bearer deacord_live_… (sau deacord_test_… pentru plicuri de test, nefacturate, cu filigran TEST)
+- Cheile se creează în aplicație: Setări → API (planul Pro). Cheia se afișează o singură dată.
+- Instanța locală de dezvoltare are un cont demo: demo@deacord.eu / demo1234 și cheia de test deacord_test_demo_key_for_agents_0000000000000001.
 
-## Core endpoints
-- POST /api/v1/envelopes — create + send
-- GET /api/v1/envelopes — list
-- GET /api/v1/envelopes/{id} — status
-- GET /api/v1/envelopes/{id}/audit — evidence
-- GET /api/v1/envelopes/{id}/download — sealed PDF
+## Endpoint-uri principale
+- POST /api/v1/envelopes — creează un plic: JSON cu documents[{fileName, contentBase64}] sau multipart (files + data JSON); send:true îl trimite. Răspuns 201: detaliul plicului, cu signers[].signUrl
+- GET /api/v1/envelopes — listă (q, status, tag, page, pageSize, sort) → { data, pagination, counts }
+- GET /api/v1/envelopes/stats — plicuri pe status + consumul lunii
+- GET /api/v1/envelopes/{id} — detaliu: documente, semnatari, câmpuri, mesaje, audit
+- PATCH /api/v1/envelopes/{id} — modifică ciorna (după trimitere doar tags); DELETE — șterge ciorna
+- POST /api/v1/envelopes/{id}/send | /void {reason} | /remind {signerId?} | /duplicate
+- POST /api/v1/envelopes/{id}/signers; PATCH/DELETE /signers/{signerId}; POST /signers/{signerId}/resend {rotateToken?}
+- POST /api/v1/envelopes/{id}/documents; GET/DELETE /documents/{docId}; PUT /fields
+- GET /api/v1/envelopes/{id}/download — PDF-ul final sigilat (după completed)
+- GET /api/v1/envelopes/{id}/audit — { chain: { ok }, events }
+- GET /api/v1/templates, POST /api/v1/templates/{id}/send {signers[{role, name, email|phone}]} — șabloane cu roluri
+- POST /api/v1/bulk (+ /bulk/preview, GET /bulk/{id}) — un plic pe rând dintr-un CSV (Pro)
+- POST /api/v1/verify — verifică un PDF semnat (public) → { verdict: valid|valid_untrusted|invalid|unsigned, signatures, evidence }
+- GET /api/v1/trust-anchors — certificatul rădăcină (PEM)
+- GET /api/account/me — organizația, planul, consumul lunii
 
-## Signer UX
-Signers open /sign/{token} — no account required.
+## Webhook-uri
+Evenimente: envelope.sent, envelope.viewed, envelope.signed, envelope.declined, envelope.completed, envelope.voided, envelope.expired (+ ping la test). Corp: { id, type, createdAt, data: { envelope, signer, signers, reason, links } }. Semnătura: antetul X-DeAcord-Signature = t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<corp>")>. Reîncercări după 1, 5, 30, 120, 720 minute. Administrare: /api/account/webhooks (aceeași cheie API).
+
+## Convenții
+- Erori: { "error": "mesaj în română", "code": "…" }; 402 = limita planului: { code: "plan_limit", upgrade: true, limit }.
+- Coordonatele câmpurilor: procente 0–100 din pagină, originea stânga-sus; paginile încep de la 1.
+- Telefoane în format E.164 (+40722123456).
+
+## Semnatari
+Semnatarii deschid /sign/{token}; nu au nevoie de cont. Linkul poate fi încorporat într-un iframe.

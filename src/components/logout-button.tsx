@@ -1,15 +1,37 @@
 "use client";
 
-export function LogoutButton() {
+import { useState } from "react";
+import { Button, type ButtonSize, type ButtonVariant } from "@/components/ui";
+
+/** Buton de deconectare: POST /api/auth/logout, apoi /login. */
+export function LogoutButton({
+  variant = "ghost",
+  size = "sm",
+  label = "Deconectare",
+  className,
+}: {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  label?: string;
+  className?: string;
+}) {
+  const [busy, setBusy] = useState(false);
   return (
-    <button
-      className="btn-ghost focus-ring px-3 py-2 text-sm"
+    <Button
+      variant={variant}
+      size={size}
+      loading={busy}
+      className={className}
       onClick={async () => {
-        await fetch("/api/auth/logout", { method: "POST" });
-        window.location.href = "/";
+        setBusy(true);
+        try {
+          await fetch("/api/auth/logout", { method: "POST" });
+        } finally {
+          window.location.assign("/login");
+        }
       }}
     >
-      Ieși
-    </button>
+      {label}
+    </Button>
   );
 }
