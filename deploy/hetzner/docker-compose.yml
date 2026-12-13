@@ -1,0 +1,41 @@
+# DeAcord pe boxul Hetzner partajat (stratus + fewcookies rulează deja acolo).
+# Diferența față de deploy/docker-compose.yml: FĂRĂ Caddy în container — Caddy-ul
+# de pe gazdă deține deja 80/443 și primește doar un vhost nou (caddy-vhost.sh).
+#
+# Rulat de deploy/hetzner/deploy.sh din /opt/deacord:
+#   docker compose -f deploy/hetzner/docker-compose.yml --env-file .env up -d
+name: deacord
+
+services:
+  app:
+    # deploy.sh construiește deacord-app:<git-sha> și îl re-etichetează :latest;
+    # rollback.sh mută :latest pe o versiune anterioară.
+    image: deacord-app:${APP_TAG:-latest}
+    build:
+      context: ../..
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?setează NEXT_PUBLIC_APP_URL în .env}
+        WITH_OFFICE: ${WITH_OFFICE:-1}
+    restart: unless-stopped
+    env_file: ../../.env
+    environment:
+      DEACORD_APP_URL: ${NEXT_PUBLIC_APP_URL}
+    # DOAR pe loopback. Porturile publicate de Docker ocolesc UFW, deci
+    # "3100:3000" (fără IP) ar expune aplicația direct pe internet.
+    # 3000 e ocupat de stratus, 3333 de fewcookies.
+    ports:
+      - "127.0.0.1:3100:3000"
+    volumes:
+      - deacord-data:/data
+    # Boxul are 3.7 GB RAM, împărțiți cu fewcookies (Chromium) și stratus.
+    # LibreOffice la conversii poate crește brusc consumul; plafonăm containerul.
+    mem_limit: 1536m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  # Numele real al volumului: deacord_deacord-data (folosit de deploy/backup.sh).
+  deacord-data:
